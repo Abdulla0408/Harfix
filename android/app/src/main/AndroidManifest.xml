@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- NewsJob waits for a network (JobInfo.setRequiredNetworkType): JobScheduler refuses the job,
+         and MainActivity crashes, without this. The website APK used to get it from the ad SDK. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The photos permission ("Skrinshotlar buferda") and the ad SDK: src/direct only. -->
 
     <application

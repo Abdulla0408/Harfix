@@ -24,8 +24,8 @@ android {
         applicationId = "uz.harfix.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.5.0"
+        versionCode = 10
+        versionName = "1.5.1"
     }
 
     // direct: the APK on harfix.uz and Telegram. Adds the photos permission ("Skrinshotlar
