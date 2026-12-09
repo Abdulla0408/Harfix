@@ -120,15 +120,19 @@ class MainActivity : Activity() {
             },
         )
 
-        val js = getSystemService(JobScheduler::class.java)
-        if (js.getPendingJob(News.JOB_ID) == null) {
-            js.schedule(
-                JobInfo.Builder(News.JOB_ID, ComponentName(this, NewsJob::class.java))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setPeriodic(12 * 60 * 60 * 1000L)
-                    .setPersisted(true)
-                    .build(),
-            )
+        // The news check is optional: if the system refuses the job, the app still opens.
+        try {
+            val js = getSystemService(JobScheduler::class.java)
+            if (js.getPendingJob(News.JOB_ID) == null) {
+                js.schedule(
+                    JobInfo.Builder(News.JOB_ID, ComponentName(this, NewsJob::class.java))
+                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setPeriodic(12 * 60 * 60 * 1000L)
+                        .setPersisted(true)
+                        .build(),
+                )
+            }
+        } catch (_: Exception) {
         }
 
         handleIntent(intent)

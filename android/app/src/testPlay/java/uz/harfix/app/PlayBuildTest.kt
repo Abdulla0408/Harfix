@@ -25,6 +25,8 @@ class PlayBuildTest {
             .requestedPermissions.orEmpty().toList()
         assertFalse(asked.toString(), asked.any { it.contains("MEDIA_IMAGES") || it.contains("READ_EXTERNAL_STORAGE") })
         assertFalse(asked.toString(), asked.any { it.endsWith("AD_ID") })
+        // NewsJob needs a network constraint; without this JobScheduler throws and MainActivity crashes (1.5.0 on Play).
+        org.junit.Assert.assertTrue(asked.toString(), "android.permission.ACCESS_NETWORK_STATE" in asked)
     }
 
     /** The page gets BannerAds.ENABLED as "ads" (Bridge.online) and then shows no banner or sponsor card. */

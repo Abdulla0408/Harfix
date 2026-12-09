@@ -43,7 +43,7 @@ cd android
 ./gradlew assembleDirectRelease                       # saytdagi APK → app/build/outputs/apk/direct/release/
 ```
 
-Har yangi yuborishda `versionCode` ni oshiring (`app/build.gradle.kts`). Hozir: 1.5.0, code 9.
+Har yangi yuborishda `versionCode` ni oshiring (`app/build.gradle.kts`). Hozir: 1.5.1, code 10.
 Imzolangan AAB va APK: GitHub → Actions → `android-release` → *Run workflow* → artifact `Harfix-android-release`.
 
 **GitHub orqali:** `android` workflow har push’da ikkala flavor’ni testlaydi va test APK’larini yig‘adi
