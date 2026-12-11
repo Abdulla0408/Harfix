@@ -18,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Keyboard looks. [style]: 0 light and 1 dark frosted glass; 2 Lojuvard, 3 Shafaq, 4 Tun and
@@ -86,6 +87,9 @@ interface KeyboardListener {
 
     /** A toolbar button or a panel key ("menu", "edit:left", "paste:0"...). */
     fun onAction(action: String) {}
+
+    /** An emoji from the emoji panel. */
+    fun onEmoji(text: String) = onText(text)
 }
 
 /** The Harfix keyboard, drawn by hand: no XML keyboards, works the same on every phone. */
@@ -118,9 +122,21 @@ class KeyboardView(context: Context) : View(context) {
     }
     private val path = Path()
 
-    /** The long-press popup of alternative letters. */
-    private class Alts(val items: List<String>, val rect: RectF, val cell: Float) {
+    /**
+     * The long-press popup of alternative letters. [rightToLeft]: the first item sits at the right,
+     * over a key on the right half of the keyboard, and the rest run to the left.
+     */
+    private class Alts(val items: List<String>, val rect: RectF, val cell: Float, val rightToLeft: Boolean = false) {
         var selected = 0
+
+        /** The cell (from the left) where item [i] is drawn. */
+        fun slot(i: Int) = if (rightToLeft) items.size - 1 - i else i
+
+        /** The item under [x]. */
+        fun itemAt(x: Float): Int {
+            val cellIndex = ((x - rect.left) / cell).toInt().coerceIn(0, items.size - 1)
+            return if (rightToLeft) items.size - 1 - cellIndex else cellIndex
+        }
     }
 
     /** One finger on the keyboard. */
@@ -133,6 +149,23 @@ class KeyboardView(context: Context) : View(context) {
     private val touches = HashMap<Int, Touch>()
     private val handler = Handler(Looper.getMainLooper())
     private val timers = HashMap<Int, Runnable>()
+
+    // emoji panel: a scrolling grid in the top part of the "emoji" layout
+    private val emojiArea = RectF()
+    /** Each emoji with its row and column in the grid; groups start on a new row. */
+    private var emojiCells: List<Triple<String, Int, Int>> = emptyList()
+    /** The first row of each group. */
+    private var emojiGroupRows: IntArray = IntArray(0)
+    private var emojiGroupSizes: IntArray = IntArray(0)
+    private var emojiRows = 0
+    private var emojiScroll = 0f
+    private var emojiGroup = 0
+    private var emojiPointer = -1
+    private var emojiDownY = 0f
+    private var emojiDownScroll = 0f
+    private var emojiPressed = -1
+    private var emojiMoved = false
+    private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
     // suggestion strip (on top, for Latin letters in ordinary text fields)
     private var strip = false
@@ -231,6 +264,8 @@ class KeyboardView(context: Context) : View(context) {
     fun setLayout(l: Layout) {
         layout = l
         baseDirty = true
+        emojiPointer = -1
+        emojiPressed = -1
         cancelAll()
         requestLayout()
         computeKeys()
@@ -281,6 +316,93 @@ class KeyboardView(context: Context) : View(context) {
         glideOn = on
     }
 
+    private val emojiColumns get() = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) 12 else 8
+    private val emojiCell get() = if (emojiArea.isEmpty) 1f else emojiArea.width() / emojiColumns
+    private val emojiRowHeight get() = minOf(emojiCell, keyHeight() * 0.85f)
+
+    /** The emoji panel's groups (the first is "recent"); emoji the font cannot draw are left out. */
+    fun setEmoji(groups: List<List<String>>) {
+        val cols = emojiColumns
+        val cells = ArrayList<Triple<String, Int, Int>>()
+        val starts = IntArray(groups.size)
+        val sizes = IntArray(groups.size)
+        var row = 0
+        groups.forEachIndexed { g, list ->
+            starts[g] = row
+            var col = 0
+            for (e in list) {
+                if (!emojiPaint.hasGlyph(e)) continue
+                cells.add(Triple(e, row, col))
+                sizes[g]++
+                if (++col == cols) {
+                    col = 0
+                    row++
+                }
+            }
+            if (col != 0) row++
+        }
+        emojiCells = cells
+        emojiGroupRows = starts
+        emojiGroupSizes = sizes
+        emojiRows = row
+        // start with the recent emoji, or the smileys when there are none yet
+        scrollEmojiTo(if (groups.firstOrNull().isNullOrEmpty()) 1 else 0)
+    }
+
+    private fun maxEmojiScroll() = maxOf(0f, emojiRows * emojiRowHeight - emojiArea.height())
+
+    /** Scrolls the grid to group [g]. */
+    fun scrollEmojiTo(g: Int) {
+        val row = emojiGroupRows.getOrNull(g) ?: return
+        emojiScroll = (row * emojiRowHeight).coerceIn(0f, maxEmojiScroll())
+        updateEmojiGroup()
+        invalidate()
+    }
+
+    /** The tab of the group at the top of the grid is lit. */
+    private fun updateEmojiGroup() {
+        val topRow = ((emojiScroll + emojiRowHeight / 2) / emojiRowHeight).toInt()
+        val shown = emojiGroupRows.indices.filter { emojiGroupSizes[it] > 0 }
+        var g = shown.lastOrNull { emojiGroupRows[it] <= topRow } ?: shown.firstOrNull() ?: 0
+        // at the very end the last group cannot reach the top: light it
+        if (emojiScroll >= maxEmojiScroll() - 1f && emojiScroll > 0f) g = shown.lastOrNull() ?: g
+        if (g != emojiGroup) {
+            emojiGroup = g
+            baseDirty = true
+        }
+    }
+
+    private fun emojiAt(x: Float, y: Float): Int {
+        if (!emojiArea.contains(x, y)) return -1
+        val col = ((x - emojiArea.left) / emojiCell).toInt()
+        val row = ((y - emojiArea.top + emojiScroll) / emojiRowHeight).toInt()
+        return emojiCells.indexOfFirst { it.second == row && it.third == col }
+    }
+
+    private fun drawEmoji(c: Canvas) {
+        if (layout.name != "emoji" || emojiArea.isEmpty) return
+        val h = emojiRowHeight
+        val w = emojiCell
+        emojiPaint.textSize = minOf(h, w) * 0.62f
+        val baseline = (emojiPaint.descent() + emojiPaint.ascent()) / 2
+        c.save()
+        c.clipRect(emojiArea)
+        val first = (emojiScroll / h).toInt()
+        val last = ((emojiScroll + emojiArea.height()) / h).toInt()
+        for ((i, cell) in emojiCells.withIndex()) {
+            val (e, row, col) = cell
+            if (row < first || row > last) continue
+            val cx = emojiArea.left + w * (col + 0.5f)
+            val cy = emojiArea.top + h * (row + 0.5f) - emojiScroll
+            if (i == emojiPressed) {
+                fill.color = theme.keyPressed
+                c.drawCircle(cx, cy, minOf(w, h) * 0.48f, fill)
+            }
+            c.drawText(e, cx, cy - baseline, emojiPaint)
+        }
+        c.restore()
+    }
+
     private val shifted get() = shift != Shift.OFF
 
     /** The text a key types now (upper case while shifted). */
@@ -306,8 +428,10 @@ class KeyboardView(context: Context) : View(context) {
         val gutterLeft = if (oneHand == 1) usable else 0f
         val gutterRight = if (oneHand == 1) width.toFloat() else width - usable
         val rowsTop = y
-        for (row in layout.rows) {
+        emojiArea.setEmpty()
+        for ((rowIndex, row) in layout.rows.withIndex()) {
             val h = keyHeight() * row.height
+            if (layout.name == "emoji" && rowIndex == 0) emojiArea.set(left + padX, y, left + usable - padX, y + h)
             val unit = (usable - padX * 2) / row.keys.sumOf { it.width.toDouble() }.toFloat()
             var x = left + padX
             for (k in row.keys) {
@@ -639,6 +763,7 @@ class KeyboardView(context: Context) : View(context) {
                 if (k.kind == KeyKind.CHAR && hint != null && hint.isNotEmpty() && hint[0].isDigit()) {
                     text(c, hint, r.right - radius, r.top + 9 * density, 10 * sp, t.hint, false)
                 }
+                if (k.action == "emoji") drawSmiley(c, cx, r.top + r.height() * 0.24f, r.height() * 0.1f, t.hint)
             }
             KeyKind.SHIFT -> drawShift(c, cx, cy, s, color)
             KeyKind.BACKSPACE -> drawBackspace(c, cx, cy, s, color)
@@ -651,6 +776,11 @@ class KeyboardView(context: Context) : View(context) {
             KeyKind.GLOBE -> drawGlobe(c, cx, cy, s * 0.9f, color)
             KeyKind.NUMPAD -> drawNumpad(c, cx, cy, s, color)
             KeyKind.ACTION -> {
+                if (k.action == "emoji:$emojiGroup" && layout.name == "emoji") {
+                    fill.color = KeyboardTheme.ACCENT
+                    val bw = r.width() * 0.3f
+                    c.drawRoundRect(cx - bw, r.bottom - 4 * density, cx + bw, r.bottom - 1.5f * density, density, density, fill)
+                }
                 val pic = thumbs[k.action]
                 if (pic != null) {
                     drawThumb(c, pic, r, radius)
@@ -731,6 +861,8 @@ class KeyboardView(context: Context) : View(context) {
             drawBase(c)
         }
 
+        drawEmoji(c)
+
         if (!gliding) {
             val pad = 3 * density
             for (touch in touches.values) {
@@ -766,7 +898,8 @@ class KeyboardView(context: Context) : View(context) {
             val rr = 12 * density
             glass(c, a.rect, rr, t.popup, true)
             a.items.forEachIndexed { i, item ->
-                val cell = RectF(a.rect.left + i * a.cell, a.rect.top, a.rect.left + (i + 1) * a.cell, a.rect.bottom)
+                val at = a.slot(i)
+                val cell = RectF(a.rect.left + at * a.cell, a.rect.top, a.rect.left + (at + 1) * a.cell, a.rect.bottom)
                 if (i == a.selected) {
                     fill.color = KeyboardTheme.ACCENT
                     val inset = 3 * density
@@ -780,6 +913,17 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
         drawTrail(c)
+    }
+
+    /** The little face on the comma key: a long press opens the emoji. */
+    private fun drawSmiley(c: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        stroke.color = color
+        stroke.strokeWidth = 1.2f * density
+        c.drawCircle(cx, cy, r, stroke)
+        fill.color = color
+        c.drawCircle(cx - r * 0.38f, cy - r * 0.25f, r * 0.13f, fill)
+        c.drawCircle(cx + r * 0.38f, cy - r * 0.25f, r * 0.13f, fill)
+        c.drawArc(cx - r * 0.55f, cy - r * 0.45f, cx + r * 0.55f, cy + r * 0.6f, 20f, 140f, false, stroke)
     }
 
     private fun drawShift(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
@@ -914,6 +1058,12 @@ class KeyboardView(context: Context) : View(context) {
                 touch.consumed = true
                 listener?.onSpaceLongPress()
             }
+        } else if (k.kind == KeyKind.CHAR && k.action.isNotEmpty()) {
+            schedule(pointer, 380) {
+                touch.consumed = true
+                listener?.onPress(KeyKind.CHAR)
+                listener?.onAction(k.action)
+            }
         } else if (k.kind == KeyKind.CHAR && k.alts.isNotEmpty()) {
             schedule(pointer, 380) { openAlts(touch) }
         }
@@ -924,9 +1074,12 @@ class KeyboardView(context: Context) : View(context) {
         val r = touch.rect
         val cell = maxOf(r.width(), 34 * density)
         val total = items.size * cell
-        val left = (r.centerX() - total / 2).coerceIn(padX, maxOf(padX, width - padX - total))
+        // the first item opens right over the key, the rest run towards the middle of the keyboard
+        val rightToLeft = items.size > 1 && r.centerX() > width / 2f
+        val start = if (rightToLeft) r.centerX() + cell / 2 - total else r.centerX() - cell / 2
+        val left = start.coerceIn(padX, maxOf(padX, width - padX - total))
         val top = maxOf(0f, r.top - keyHeight() - 4 * density)
-        touch.alts = Alts(items, RectF(left, top, left + total, top + keyHeight()), cell)
+        touch.alts = Alts(items, RectF(left, top, left + total, top + keyHeight()), cell, rightToLeft)
         listener?.onPress(KeyKind.CHAR)
         invalidate()
     }
@@ -1017,6 +1170,18 @@ class KeyboardView(context: Context) : View(context) {
                         return true
                     }
                 }
+                // the emoji grid: a tap types, a drag scrolls
+                if (layout.name == "emoji" && emojiArea.contains(e.getX(i), e.getY(i))) {
+                    if (emojiPointer < 0) {
+                        emojiPointer = id
+                        emojiDownY = e.getY(i)
+                        emojiDownScroll = emojiScroll
+                        emojiMoved = false
+                        emojiPressed = emojiAt(e.getX(i), e.getY(i))
+                        invalidate()
+                    }
+                    return true
+                }
                 // fast two-thumb typing: a new finger releases the keys still held
                 for ((tid, t) in touches) {
                     if (!t.consumed && t.alts == null && t.key.kind in FIRE_ON_NEXT) {
@@ -1070,6 +1235,19 @@ class KeyboardView(context: Context) : View(context) {
                         }
                         continue
                     }
+                    if (id == emojiPointer) {
+                        val dy = e.getY(i) - emojiDownY
+                        if (!emojiMoved && abs(dy) > 8 * density) {
+                            emojiMoved = true
+                            emojiPressed = -1
+                        }
+                        if (emojiMoved) {
+                            emojiScroll = (emojiDownScroll - dy).coerceIn(0f, maxEmojiScroll())
+                            updateEmojiGroup()
+                            invalidate()
+                        }
+                        continue
+                    }
                     val t = touches[id] ?: continue
                     if (id == glidePointer && t.alts == null) {
                         followGlide(e, i, t)
@@ -1077,7 +1255,7 @@ class KeyboardView(context: Context) : View(context) {
                     }
                     val a = t.alts
                     if (a != null) {
-                        a.selected = ((e.getX(i) - a.rect.left) / a.cell).toInt().coerceIn(0, a.items.size - 1)
+                        a.selected = a.itemAt(e.getX(i))
                         invalidate()
                     } else if (!t.consumed && t.key.kind in SLIDE) {
                         val kr = keyAt(e.getX(i), e.getY(i)) ?: continue
@@ -1107,6 +1285,17 @@ class KeyboardView(context: Context) : View(context) {
                     invalidate()
                     return true
                 }
+                if (id == emojiPointer) {
+                    emojiPointer = -1
+                    val hit = emojiPressed
+                    emojiPressed = -1
+                    if (!emojiMoved && hit >= 0) {
+                        listener?.onPress(KeyKind.CHAR)
+                        listener?.onEmoji(emojiCells[hit].first)
+                    }
+                    invalidate()
+                    return true
+                }
                 cancel(id)
                 val t = touches.remove(id)
                 if (id == glidePointer) {
@@ -1127,6 +1316,8 @@ class KeyboardView(context: Context) : View(context) {
                 invalidate()
             }
             MotionEvent.ACTION_CANCEL -> {
+                emojiPointer = -1
+                emojiPressed = -1
                 cancelAll()
                 endGlide()
                 stripPointer = -1

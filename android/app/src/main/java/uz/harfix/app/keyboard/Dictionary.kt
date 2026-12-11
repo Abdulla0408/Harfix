@@ -4,8 +4,11 @@ import java.io.InputStream
 import java.util.Locale
 import kotlin.math.ln
 
-/** One word: [word] as written (names keep their capital), [key] its search form, [weight] 1..255. */
-class Entry(val word: String, val key: String, val weight: Int) {
+/**
+ * One word: [word] as written (names keep their capital), [key] its search form, [weight] 1..255.
+ * [english]: from the English list (known and suggested, never an autocorrection of an Uzbek word).
+ */
+class Entry(val word: String, val key: String, val weight: Int, val english: Boolean = false) {
     /** Mostly written with a capital letter: a name. */
     val isName: Boolean get() = word[0].isUpperCase()
 }
@@ -18,8 +21,9 @@ class Scored(val entry: Entry, val cost: Float) {
 
 /**
  * The keyboard dictionary: assets/dict/uz.txt (built by android/tools/build_dictionary.py from the
- * Uzbek Wikipedia, CC BY-SA 4.0) plus assets/dict/uz-extra.txt (everyday words Wikipedia lacks).
- * New-alphabet words with a 1..255 frequency weight. Built once in the background; read-only after.
+ * Uzbek Wikipedia, CC BY-SA 4.0), assets/dict/uz-extra.txt (everyday words, short forms and
+ * abbreviations Wikipedia lacks) and assets/dict/en.txt (everyday English words, CC BY-SA 4.0).
+ * Words with a 1..255 frequency weight. Built once in the background; read-only after.
  */
 class Dictionary(list: List<Entry>) {
     private val byKey = HashMap<String, Entry>(list.size * 2)
@@ -31,7 +35,8 @@ class Dictionary(list: List<Entry>) {
     init {
         for (e in list) {
             val old = byKey[e.key]
-            if (old == null || e.weight > old.weight) byKey[e.key] = e
+            // an Uzbek word keeps its place when English has the same word
+            if (old == null || (old.english && !e.english) || (old.english == e.english && e.weight > old.weight)) byKey[e.key] = e
         }
         val all = byKey.values.toTypedArray()
         all.sortWith(compareByDescending { it.weight })
@@ -100,7 +105,14 @@ class Dictionary(list: List<Entry>) {
      * Words close to [key] (a search form) as typed on the keyboard, best first. Looks at words that
      * start with [firsts] and are about as long; rare words (weight below [minWeight]) are skipped.
      */
-    fun corrections(key: String, firsts: Collection<Char>, limit: Int, maxCost: Float, minWeight: Int = 20): List<Scored> {
+    fun corrections(
+        key: String,
+        firsts: Collection<Char>,
+        limit: Int,
+        maxCost: Float,
+        minWeight: Int = 20,
+        english: Boolean = false,
+    ): List<Scored> {
         if (key.isEmpty()) return emptyList()
         val span = if (key.length >= 6) 2 else 1
         val out = ArrayList<Scored>()
@@ -109,7 +121,7 @@ class Dictionary(list: List<Entry>) {
                 val words = buckets[bucket(f, len)] ?: continue
                 for (e in words) {
                     if (e.weight < minWeight) break // most frequent first: the rest are rarer
-                    if (e.key == key) continue
+                    if (e.key == key || (e.english && !english)) continue
                     val cost = Typing.distance(key, e.key, maxCost)
                     if (cost <= maxCost) out.add(Scored(e, cost))
                 }
@@ -136,22 +148,23 @@ class Dictionary(list: List<Entry>) {
             return b.toString()
         }
 
-        fun parse(lines: Sequence<String>, into: ArrayList<Entry> = ArrayList(80_000)): ArrayList<Entry> {
+        fun parse(lines: Sequence<String>, into: ArrayList<Entry> = ArrayList(100_000), english: Boolean = false): ArrayList<Entry> {
             for (line in lines) {
                 if (line.isEmpty() || line[0] == '#') continue
                 val tab = line.indexOf('\t')
                 if (tab <= 0) continue
                 val word = line.substring(0, tab)
                 val weight = line.substring(tab + 1).trim().toIntOrNull() ?: continue
-                into.add(Entry(word, normalize(word), weight))
+                into.add(Entry(word, normalize(word), weight, english))
             }
             return into
         }
 
-        /** The main word list and, if given, the everyday words. */
-        fun load(main: InputStream, extra: InputStream? = null): Dictionary {
+        /** The main word list and, if given, the everyday words and the English words. */
+        fun load(main: InputStream, extra: InputStream? = null, english: InputStream? = null): Dictionary {
             val list = main.bufferedReader(Charsets.UTF_8).useLines { parse(it) }
             extra?.bufferedReader(Charsets.UTF_8)?.useLines { parse(it, list) }
+            english?.bufferedReader(Charsets.UTF_8)?.useLines { parse(it, list, english = true) }
             return Dictionary(list)
         }
     }

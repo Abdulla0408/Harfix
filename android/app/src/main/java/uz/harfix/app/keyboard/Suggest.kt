@@ -8,8 +8,10 @@ import java.util.Locale
  *
  * A word is corrected when it is unknown, a common word is close (a neighbour key, a forgotten
  * new letter, swapped or missing letters) and clearly better than the next candidate. Uzbek words
- * take many endings that Wikipedia rarely shows (ketyapman, tuşundim); a word that is a known
- * stem plus such an ending is left alone, unless only a new letter is missing (bosqa → boşqa).
+ * take many endings that Wikipedia rarely shows (ketyapman, tuşundim): a known stem plus endings
+ * ([Morph]) is a known word, a typo in the stem is corrected with the ending kept, and an ending
+ * being typed is offered whole. English words are known and suggested; "şow" (sh turned into ş
+ * while typing) goes back to "show".
  */
 object Suggest {
     /** [words]: up to three to show (the first in the middle); [autocorrect]: what to change the word to. */
@@ -48,16 +50,31 @@ object Suggest {
         if (key.isEmpty() || key.any { !(it.isLetter() || it == '\'') } || key.length > 24) return EMPTY
         val capital = typed[0].isUpperCase()
         val entry = dict.lookup(key)
+        // English typed on the Latin letters: sh and ch became ş and ç on the way (şow → show)
+        val english = englishSpelling(dict, key)
         // a lower-case word that only matches a name ("kitab" → the town Kitab) is not known
-        val known = (entry != null && (!entry.isName || capital)) || user?.knows(key) == true
-        val completions = dict.completions(key, 6).filter { it.key != key }
+        val listed = (entry != null && (!entry.isName || capital)) || user?.knows(key) == true
+        // not listed, but a known stem with endings (kitoblarimizni); "sozlar" still becomes "sözlar"
+        val split = if (!listed && english == null && key.length >= 4) Morph.split(dict, key) else null
+        val twin = split?.let { Morph.twinFix(dict, it) }
+        val known = english == null && (listed || (split != null && twin == null))
+        val completions = (dict.completions(key, 6) + englishCompletions(dict, key)).filter { it.key != key }
+        val morphCompletions = if (completions.size < 3) Morph.completions(dict, key, 3) else emptyList()
 
         var corrections = emptyList<Scored>()
         var fix: String? = null
-        if (!known && key.length >= 2) {
+        if (english != null) {
+            fix = matchCase(english, typed)
+        } else if (twin != null) {
+            fix = matchCase(twin, typed)
+        } else if (!known && key.length >= 2) {
             val max = sureCost(key.length)
             corrections = dict.corrections(key, Typing.twins(key[0]), 6, max)
             if (corrections.isEmpty()) corrections = dict.corrections(key, Typing.near(key[0]), 6, max)
+            if (key.length >= 5) {
+                corrections = (corrections + Morph.corrections(dict, key, ::sureCost, 3))
+                    .sortedBy { it.score }.distinctBy { it.entry.key }.take(6)
+            }
             // names only when very close: ozbekiston → Özbekiston, but never sen → Şen
             if (!capital) corrections = corrections.filter { !it.entry.isName || (it.cost <= 0.6f && it.entry.weight >= 120) }
             val best = corrections.firstOrNull()
@@ -77,10 +94,25 @@ object Suggest {
         user?.completions(key, 2)?.forEach { out.add(matchCase(it, typed)) }
         corrections.forEach { out.add(matchCase(it.entry.word, typed)) }
         completions.forEach { out.add(matchCase(it.word, typed)) }
+        morphCompletions.forEach { out.add(matchCase(it, typed)) }
         val words = out.filter { it != typed || known }.toMutableList()
         // an unknown word: one tap keeps it and adds it to the user's dictionary
         if (!known && key.length >= 2) words.add(minOf(1, words.size), ADD + typed)
         return Result(words.take(3), fix)
+    }
+
+    /** The English word [key] stands for when its ş / ç were typed as sh / ch, if Uzbek has no such word. */
+    fun englishSpelling(dict: Dictionary, key: String): String? {
+        if (key.indexOf('ş') < 0 && key.indexOf('ç') < 0) return null
+        if (dict.lookup(key)?.english == false || Morph.stemOf(dict, key) != null) return null
+        val plain = key.replace("ş", "sh").replace("ç", "ch")
+        return dict.lookup(plain)?.takeIf { it.english }?.word
+    }
+
+    /** English words that start like [key] with ş / ç written as sh / ch (şo → show, should). */
+    private fun englishCompletions(dict: Dictionary, key: String): List<Entry> {
+        if (key.indexOf('ş') < 0 && key.indexOf('ç') < 0) return emptyList()
+        return dict.completions(key.replace("ş", "sh").replace("ç", "ch"), 3).filter { it.english }
     }
 
     /** [word] written the way [typed] is: CAPS, Capitalised, or as the dictionary has it. */

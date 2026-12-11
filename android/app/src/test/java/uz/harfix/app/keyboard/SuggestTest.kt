@@ -14,7 +14,9 @@ class SuggestTest {
         /** The real dictionary from assets (the tests run in android/app). */
         val dict: Dictionary by lazy {
             File("src/main/assets/dict/uz.txt").inputStream().use { main ->
-                File("src/main/assets/dict/uz-extra.txt").inputStream().use { extra -> Dictionary.load(main, extra) }
+                File("src/main/assets/dict/uz-extra.txt").inputStream().use { extra ->
+                    File("src/main/assets/dict/en.txt").inputStream().use { en -> Dictionary.load(main, extra, en) }
+                }
             }
         }
     }
@@ -140,6 +142,57 @@ class SuggestTest {
         assertTrue(again.knows("ucun"))
         again.clear()
         assertFalse(file.exists())
+    }
+
+    @Test
+    fun wordsWithEndingsAreKnown() {
+        for (w in listOf("kitoblarimizni", "ketyapmanmi", "işlaganmiz", "telefonimga", "ketvordim", "kelyapsanmi")) {
+            val r = Suggest.forWord(dict, null, w)
+            assertNull(w, r.autocorrect)
+            assertEquals(w, r.words.first())
+            assertFalse(w, r.words.any { it.startsWith(Suggest.ADD) })
+        }
+        assertTrue(Morph.fits("kitob", "larimizni"))
+        assertTrue(Morph.fits("yurak", "ka")) // g becomes k after k
+        assertFalse(Morph.fits("kitob", "ka"))
+        assertTrue(Morph.fits("ona", "m"))
+        assertFalse(Morph.fits("kitob", "m"))
+        assertEquals("yurak", Morph.stemOf(dict, "yuragi")?.key)
+    }
+
+    @Test
+    fun typoInTheStemKeepsTheEnding() {
+        assertEquals("kitoblarimizni", Suggest.forWord(dict, null, "kitbolarimizni").autocorrect)
+    }
+
+    @Test
+    fun endingsAreFinished() {
+        val words = Suggest.forWord(dict, null, "ketyap").words.filter { !it.startsWith(Suggest.ADD) }
+        assertTrue(words.toString(), words.any { it.startsWith("ketyap") && it.length > 6 })
+    }
+
+    @Test
+    fun abbreviationsAndEnglish() {
+        for (w in listOf("BMT", "AQŞ", "rhmt", "slm", "weekend", "thanks", "don't", "Telegram")) {
+            val r = Suggest.forWord(dict, null, w)
+            assertNull(w, r.autocorrect)
+            assertFalse(w, r.words.any { it.startsWith(Suggest.ADD) })
+        }
+        // sh / ch turned into ş / ç while typing go back for English words
+        assertEquals("show", Suggest.forWord(dict, null, "şow").autocorrect)
+        assertEquals("should", Suggest.forWord(dict, null, "şould").autocorrect)
+        // Uzbek typos are never "corrected" into English
+        assertEquals("boşqa", Suggest.forWord(dict, null, "bosqa").autocorrect)
+        assertTrue(dict.completions("weeke", 3).any { it.word == "weekend" })
+    }
+
+    @Test
+    fun spellCheckerOnlyMarksSureTypos() {
+        assertNull(SpellCheck.check(dict, null, "sözlarini", 3))
+        assertNull(SpellCheck.check(dict, null, "kitoblarimizni", 3))
+        assertNull(SpellCheck.check(dict, null, "Привет", 3))
+        assertNull(SpellCheck.check(dict, null, "xyzqw", 3)) // unknown but nothing sure: no red line
+        assertEquals("boşqa", SpellCheck.check(dict, null, "bosqa", 3)?.first())
     }
 
     @Test
