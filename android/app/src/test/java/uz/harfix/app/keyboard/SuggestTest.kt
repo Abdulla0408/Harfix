@@ -176,8 +176,9 @@ class SuggestTest {
         assertNotNull(dict.completions("don", 12).joinToString { it.key + "/" + it.english }, dict.lookup("don't"))
         for (w in listOf("BMT", "AQŞ", "rhmt", "slm", "weekend", "thanks", "don't", "Telegram")) {
             val r = Suggest.forWord(dict, null, w)
-            assertNull("$w ${r.words}", r.autocorrect)
-            assertFalse("$w ${r.words}", r.words.any { it.startsWith(Suggest.ADD) })
+            val dbg = "$w ${r.words} fix=${r.autocorrect} entry=${dict.lookup(w)?.word}/${dict.lookup(w)?.isName} en=${Suggest.englishSpelling(dict, Dictionary.normalize(w))} key=${Dictionary.normalize(w).map { it.code }}"
+            assertNull(dbg, r.autocorrect)
+            assertFalse(dbg, r.words.any { it.startsWith(Suggest.ADD) })
         }
         // sh / ch turned into ş / ç while typing go back for English words
         assertEquals("show", Suggest.forWord(dict, null, "şow").autocorrect)
