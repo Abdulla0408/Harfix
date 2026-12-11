@@ -67,6 +67,7 @@ class Bridge(private val a: MainActivity) {
             .put("shots_available", uz.harfix.app.keyboard.ClipImages.shotsSupported(a))
             .put("restricted", restricted)
             .put("keyboard_bg", a.keyboardBackground().exists())
+            .put("spell", spellCheckerState())
             .toString()
     }
 
@@ -134,6 +135,34 @@ class Bridge(private val a: MainActivity) {
 
     @JavascriptInterface
     fun keyboardSettings() = a.start(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+
+    /** "on": Harfix checks spelling; "other": another checker does; "unknown": Android before 12 cannot tell. */
+    private fun spellCheckerState(): String {
+        if (Build.VERSION.SDK_INT < 31) return "unknown"
+        return try {
+            val tsm = a.getSystemService(android.view.textservice.TextServicesManager::class.java)
+            val info = tsm?.currentSpellCheckerInfo
+            if (tsm != null && tsm.isSpellCheckerEnabled && info?.packageName == a.packageName) "on" else "other"
+        } catch (_: Exception) {
+            "unknown"
+        }
+    }
+
+    /** The phone's spell checker settings, where Harfix can be chosen (or the checker turned off). */
+    @JavascriptInterface
+    fun spellCheckerSettings() = a.runOnUiThread {
+        val tries = listOf(
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$SpellCheckersSettingsActivity"),
+            Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
+        )
+        for (intent in tries) {
+            try {
+                a.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return@runOnUiThread
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     @JavascriptInterface
     fun keyboardPicker() = a.runOnUiThread {

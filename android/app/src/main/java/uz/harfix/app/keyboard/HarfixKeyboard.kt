@@ -109,12 +109,7 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
         workerHandler.post {
             user.load()
             user.loadDictionary()
-            try {
-                dict = assets.open("dict/uz.txt").use { main ->
-                    assets.open("dict/uz-extra.txt").use { extra -> Dictionary.load(main, extra) }
-                }
-            } catch (_: Exception) {
-            }
+            dict = Lexicon.get(this)
             mainHandler.post { refreshSuggestions() }
         }
     }
@@ -786,6 +781,8 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
                 show(Layouts.edit(false))
             }
             action == "clipboard" -> showClipboard()
+            action == "emoji" -> showEmoji()
+            action.startsWith("emoji:") -> view?.scrollEmojiTo(action.removePrefix("emoji:").toIntOrNull() ?: 0)
             action == "convert" -> convertField()
             action == "settings" -> openSettings()
             action == "voice" -> startVoice()
@@ -824,6 +821,24 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
             action == "edit:cut" -> ic?.performContextMenuAction(android.R.id.cut)
             action == "edit:paste" -> ic?.performContextMenuAction(android.R.id.paste)
         }
+    }
+
+    /** Recently used emoji, newest first (kept in the keyboard's settings, on the phone only). */
+    private fun recentEmoji(): List<String> =
+        prefs().getString("emoji_recent", "")!!.split(' ').filter { it.isNotEmpty() }
+
+    private fun showEmoji() {
+        show(Layouts.emoji())
+        view?.setEmoji(Emoji.groups(recentEmoji()))
+    }
+
+    override fun onEmoji(text: String) {
+        val ic = currentInputConnection ?: return
+        undo.pending = null
+        autoUndo = null
+        glided = null
+        ic.commitText(text, 1)
+        prefs().edit().putString("emoji_recent", Emoji.remember(recentEmoji(), text).joinToString(" ")).apply()
     }
 
     override fun onGlide(path: List<Glide.P>, centers: Map<Char, Glide.P>, keyWidth: Float) {

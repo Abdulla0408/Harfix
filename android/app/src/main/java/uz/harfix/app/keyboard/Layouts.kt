@@ -8,7 +8,8 @@ enum class EnterIcon { NEWLINE, GO, SEARCH, SEND, NEXT, DONE }
 
 /**
  * One key: [label] is also the text it types; [alts] pop up on a long press. An ACTION key (the
- * panels: menu, text editing, clipboard) runs [action] instead of typing.
+ * panels: menu, text editing, clipboard) runs [action] instead of typing; a CHAR key with an
+ * [action] runs it on a long press (the comma opens the emoji).
  */
 data class Key(
     val label: String,
@@ -66,11 +67,11 @@ object Layouts {
     private fun shiftRow(line: String, alts: Map<String, List<String>>) =
         Row(listOf(Key("⇧", KeyKind.SHIFT, 1.25f), GAP) + keys(line, alts) + GAP + Key("⌫", KeyKind.BACKSPACE, 1.25f))
 
-    /** ?123 , [🌐] [next language] space . ⏎ */
+    /** ?123 , [🌐] [next language] space . ⏎ (a long press on the comma opens the emoji) */
     fun bottomRow(next: String?, globe: Boolean): Row {
         val k = ArrayList<Key>()
         k.add(Key("?123", KeyKind.SYMBOLS, 1.5f))
-        k.add(Key(",", alts = listOf("ʼ", "'", "!", "?", ";", ":", "-")))
+        k.add(Key(",", action = "emoji"))
         if (globe) k.add(Key("🌐", KeyKind.GLOBE))
         if (next != null) k.add(Key(next, KeyKind.LANG))
         var space = if (globe) 3.5f else 4.5f
@@ -200,7 +201,7 @@ object Layouts {
     // --- panels: opened from the toolbar above the keys --------------------------------------
 
     /** Panel layouts (not letters): the toolbar shows ✕ to close them. */
-    val PANELS = setOf("menu", "edit", "clipboard")
+    val PANELS = setOf("menu", "edit", "clipboard", "emoji")
 
     private fun act(label: String, action: String, width: Float = 1f) = Key(label, KeyKind.ACTION, width, action = action)
 
@@ -235,7 +236,24 @@ object Layouts {
         false,
     )
 
-    /** Recently copied texts (newest first); a tap types one. */
+    /**
+     * The emoji panel: the top part is the scrolling emoji grid (drawn by the view), below it ABC,
+     * one tab per group ("emoji:N" scrolls to it) and ⌫.
+     */
+    fun emoji(): Layout = Layout(
+        "emoji",
+        listOf(
+            Row(listOf(Key("", KeyKind.SPACER)), PANEL_HEIGHT - 1f),
+            Row(
+                listOf(act("ABC", "back", 1.5f)) +
+                    Emoji.ICONS.mapIndexed { i, icon -> act(icon, "emoji:$i") } +
+                    Key("⌫", KeyKind.BACKSPACE, 1.5f),
+            ),
+        ),
+        "",
+        false,
+    )
+
     /** How many pictures the clipboard panel shows (keys "img:0"...). */
     const val CLIP_IMAGES = 3
 

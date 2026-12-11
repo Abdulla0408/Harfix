@@ -280,6 +280,7 @@
   });
   $("enable").addEventListener("click", function () { A.keyboardSettings(); });
   $("choose").addEventListener("click", function () { A.keyboardPicker(); });
+  $("spell").addEventListener("click", function () { if (A.spellCheckerSettings) A.spellCheckerSettings(); });
   document.querySelectorAll("[data-set]").forEach(function (el) {
     el.addEventListener("change", function () {
       state.settings[el.dataset.set] = el.checked;
@@ -291,6 +292,7 @@
     "<kbd>o</kbd> + <kbd>'</kbd> → <b>ö</b> — " + esc(L("tutuq belgisi ?123 boʻlimida, yoki «l» ni bosib turing")),
     esc(L("Tepadagi qatorda ö ğ ş ç tayyor turadi")),
     esc(L("Harfni bosib turing — raqam va boshqa variantlar chiqadi")),
+    "<kbd>,</kbd> — " + esc(L("vergulni bosib turing — emojilar chiqadi")),
     "<kbd>Рус</kbd> / <kbd>Ўзб</kbd> / <kbd>Lot</kbd> — " + esc(L("tillar (Sozlamalarda yoqiladi)")),
     "🌐 — " + esc(L("boshqa klaviaturaga oʻtish; boʻsh joyni bosib turing — roʻyxat")),
     esc(L("Istalgan ilovada matnni belgilab, menyudan «Harfix»ni tanlang — oʻsha joyda oʻgiriladi"))
@@ -317,6 +319,8 @@
     $("choose").disabled = !k.enabled;
     document.querySelectorAll("[data-set]").forEach(function (el) { el.checked = !!state.settings[el.dataset.set]; });
     $("app-version").textContent = "Harfix " + (state.version || "");
+    $("spell").textContent = state.spell === "on" ? L("✓ Yoqilgan") : L("Sozlash");
+    $("spell").classList.toggle("done", state.spell === "on");
   }
 
   // --- online: announcement, new version note, sponsor card, ad banner (online.js) ----------
