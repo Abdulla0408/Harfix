@@ -19,7 +19,8 @@ class KeyboardShotTest {
     private fun shot(
         name: String, layout: Layout, shift: Shift = Shift.OFF, enter: EnterIcon = EnterIcon.NEWLINE,
         words: List<String>? = null, toolbar: Boolean = false, theme: Int = 0, photo: Bitmap? = null,
-        thumbs: Map<String, Bitmap>? = null,
+        thumbs: Map<String, Bitmap>? = null, emoji: List<List<String>>? = null,
+        press: ((KeyboardView) -> Unit)? = null,
     ) {
         val ctx = RuntimeEnvironment.getApplication()
         val v = KeyboardView(ctx)
@@ -37,6 +38,8 @@ class KeyboardShotTest {
         val w = ctx.resources.displayMetrics.widthPixels
         v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+        if (emoji != null) v.setEmoji(emoji)
+        press?.invoke(v)
         val bmp = Bitmap.createBitmap(v.measuredWidth, v.measuredHeight, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(bmp))
         val dir = File("build/keyboard-shots").apply { mkdirs() }
@@ -60,6 +63,22 @@ class KeyboardShotTest {
         shot("7-numbers", Layouts.numbers(false))
         shot("8-phone", Layouts.numbers(true))
         shot("13-numpad", Layouts.numpad(), toolbar = true)
+    }
+
+    @Test
+    fun emojiAndPopups() {
+        shot("18-emoji", Layouts.emoji(), toolbar = true, emoji = Emoji.groups(listOf("😂", "❤️", "👍", "🙏", "😊")))
+        shot("18b-emoji-no-recent", Layouts.emoji(), toolbar = true, theme = 2, emoji = Emoji.groups(emptyList()))
+        // long press on the full stop: ? opens over the key, the rest run to the left
+        val latin = Layouts.latin("Рус", true)
+        shot("19-full-stop-popup", latin, toolbar = true, press = { v ->
+            val d = v.resources.displayMetrics.density
+            val x = v.width * 8.5f / 10.5f
+            val y = v.height - 4 * d - 27 * d
+            val t = android.os.SystemClock.uptimeMillis()
+            v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0))
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        })
     }
 
     @Test
