@@ -104,7 +104,9 @@ object Suggest {
     /** The English word [key] stands for when its ş / ç were typed as sh / ch, if Uzbek has no such word. */
     fun englishSpelling(dict: Dictionary, key: String): String? {
         if (key.indexOf('ş') < 0 && key.indexOf('ç') < 0) return null
-        if (dict.lookup(key)?.english == false || Morph.stemOf(dict, key) != null) return null
+        // a real Uzbek word stays; a rare one is English text that Wikipedia converted ("şould")
+        val uz = dict.lookup(key)
+        if ((uz != null && !uz.english && uz.weight >= 60) || Morph.stemOf(dict, key) != null) return null
         val plain = key.replace("ş", "sh").replace("ç", "ch")
         return dict.lookup(plain)?.takeIf { it.english }?.word
     }
