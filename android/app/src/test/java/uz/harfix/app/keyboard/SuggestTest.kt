@@ -175,8 +175,8 @@ class SuggestTest {
     fun abbreviationsAndEnglish() {
         for (w in listOf("BMT", "AQŞ", "rhmt", "slm", "weekend", "thanks", "don't", "Telegram")) {
             val r = Suggest.forWord(dict, null, w)
-            assertNull(w, r.autocorrect)
-            assertFalse(w, r.words.any { it.startsWith(Suggest.ADD) })
+            assertNull("$w ${r.words}", r.autocorrect)
+            assertFalse("$w ${r.words}", r.words.any { it.startsWith(Suggest.ADD) })
         }
         // sh / ch turned into ş / ç while typing go back for English words
         assertEquals("show", Suggest.forWord(dict, null, "şow").autocorrect)
