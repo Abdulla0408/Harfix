@@ -173,6 +173,7 @@ class SuggestTest {
 
     @Test
     fun abbreviationsAndEnglish() {
+        assertNotNull(dict.completions("don", 12).joinToString { it.key + "/" + it.english }, dict.lookup("don't"))
         for (w in listOf("BMT", "AQŞ", "rhmt", "slm", "weekend", "thanks", "don't", "Telegram")) {
             val r = Suggest.forWord(dict, null, w)
             assertNull("$w ${r.words}", r.autocorrect)
