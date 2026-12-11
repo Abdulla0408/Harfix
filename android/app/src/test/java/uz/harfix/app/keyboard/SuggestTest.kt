@@ -173,10 +173,9 @@ class SuggestTest {
 
     @Test
     fun abbreviationsAndEnglish() {
-        assertNotNull(dict.completions("don", 12).joinToString { it.key + "/" + it.english }, dict.lookup("don't"))
         for (w in listOf("BMT", "AQŞ", "rhmt", "slm", "weekend", "thanks", "don't", "Telegram")) {
             val r = Suggest.forWord(dict, null, w)
-            val dbg = "$w ${r.words} fix=${r.autocorrect} entry=${dict.lookup(w)?.word}/${dict.lookup(w)?.isName} en=${Suggest.englishSpelling(dict, Dictionary.normalize(w))} key=${Dictionary.normalize(w).map { it.code }}"
+            val dbg = "$w ${r.words} fix=${r.autocorrect} entry=${dict.lookup(w)?.word}"
             assertNull(dbg, r.autocorrect)
             assertFalse(dbg, r.words.any { it.startsWith(Suggest.ADD) })
         }
@@ -186,6 +185,7 @@ class SuggestTest {
         // Uzbek typos are never "corrected" into English
         assertEquals("boşqa", Suggest.forWord(dict, null, "bosqa").autocorrect)
         assertTrue(dict.completions("weeke", 3).any { it.word == "weekend" })
+        assertEquals("don't", dict.lookup("don't")?.word) // not the song title "Don't"
     }
 
     @Test

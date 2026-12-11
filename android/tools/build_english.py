@@ -40,7 +40,9 @@ def uzbek_keys():
         for line in (DICT / name).read_text(encoding="utf-8").splitlines():
             if not line or line.startswith("#") or "\t" not in line:
                 continue
-            keys.add(line.split("\t", 1)[0].lower().replace("ʼ", "'"))
+            word = line.split("\t", 1)[0].replace("ʼ", "'")
+            if not word[:1].isupper():  # names and titles (London, "Love") do not hide English words
+                keys.add(word)
     return keys
 
 

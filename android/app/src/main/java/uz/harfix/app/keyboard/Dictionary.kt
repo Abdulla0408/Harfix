@@ -35,8 +35,7 @@ class Dictionary(list: List<Entry>) {
     init {
         for (e in list) {
             val old = byKey[e.key]
-            // an Uzbek word keeps its place when English has the same word
-            if (old == null || (old.english && !e.english) || (old.english == e.english && e.weight > old.weight)) byKey[e.key] = e
+            if (old == null || better(e, old)) byKey[e.key] = e
         }
         val all = byKey.values.toTypedArray()
         all.sortWith(compareByDescending { it.weight })
@@ -50,6 +49,16 @@ class Dictionary(list: List<Entry>) {
         for ((k, v) in tmpFirst) byFirst[k] = v.toTypedArray()
         sorted = all.copyOf()
         sorted.sortWith(compareBy { it.key })
+    }
+
+    /**
+     * Which of two spellings of one key stays: an Uzbek word beats an English one, except that an
+     * Uzbek name or title (the song "Don't") does not hide an everyday English word; else the more
+     * frequent one.
+     */
+    private fun better(e: Entry, old: Entry): Boolean = when {
+        e.english != old.english -> if (e.english) old.isName && !e.isName else !(e.isName && !old.isName)
+        else -> e.weight > old.weight
     }
 
     private fun bucket(first: Char, length: Int) = first.code * 64 + minOf(length, 63)
