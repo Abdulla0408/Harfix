@@ -9,6 +9,10 @@ import android.content.Context
 object Lexicon {
     @Volatile private var dict: Dictionary? = null
 
+    /** Next-word pairs, loaded with the dictionary; null until then. */
+    @Volatile var next: NextWords? = null
+        private set
+
     /** Already loaded, or null. */
     fun now(): Dictionary? = dict
 
@@ -23,6 +27,11 @@ object Lexicon {
                         a.open("dict/en.txt").use { en -> Dictionary.load(main, extra, en) }
                     }
                 }
+            } catch (_: Exception) {
+                null
+            }
+            next = try {
+                a.open("dict/uz-next.txt").use { NextWords.load(it) }
             } catch (_: Exception) {
                 null
             }

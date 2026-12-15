@@ -22,6 +22,12 @@ object Suggest {
     /** A strip entry starting with this adds the word after it to the user's dictionary. */
     const val ADD = "＋ "
 
+    /** The strip's only entry starts with this when it offers what was just copied (shown after it). */
+    const val CLIP = "\u2398"
+
+    /** What follows [CLIP] when the copied thing is a picture. */
+    const val CLIP_PICTURE = "\u0000picture"
+
     /** How far a word of this length may be changed without asking. */
     private fun sureCost(len: Int) = if (len <= 3) 0.6f else if (len <= 7) 1f else 1.3f
 
@@ -138,8 +144,11 @@ object Suggest {
  * keyboard's own file; nothing is sent. A word counts as known after it was typed twice, or
  * at once when the user undoes an autocorrection of it. "So‘zlarni o‘rganish" off clears it.
  */
-class UserWords(private val file: File, private val dictFile: File? = null) {
+class UserWords(private val file: File, private val dictFile: File? = null, private val pairsFile: File? = null) {
     private val counts = HashMap<String, Int>()
+    /** Word pairs the user types (first word → next word → times), for next-word suggestions. */
+    private val pairs = HashMap<String, HashMap<String, Int>>()
+    private var pairsDirty = false
     private var dirty = false
     /** Words the user added on purpose (the app's form or the ＋ chip), as written; kept when learning is off. */
     private val added = LinkedHashMap<String, String>()
@@ -190,12 +199,35 @@ class UserWords(private val file: File, private val dictFile: File? = null) {
 
     @Synchronized fun load() {
         counts.clear()
+        pairs.clear()
+        pairsFile?.takeIf { it.exists() }?.forEachLine(Charsets.UTF_8) { line ->
+            val p = line.split('\t')
+            if (p.size == 3) p[2].toIntOrNull()?.let { pairs.getOrPut(p[0]) { HashMap() }[p[1]] = it }
+        }
         if (!file.exists()) return
         file.forEachLine(Charsets.UTF_8) { line ->
             val tab = line.indexOf('\t')
             if (tab > 0) line.substring(tab + 1).toIntOrNull()?.let { counts[line.substring(0, tab)] = it }
         }
     }
+
+    /** [next] was typed right after [prev]. */
+    @Synchronized fun learnPair(prev: String, next: String) {
+        val a = Dictionary.normalize(prev)
+        val b = next.trim()
+        if (!PAIR_WORD.matches(a) || !PAIR_WORD.matches(Dictionary.normalize(b))) return
+        val m = pairs.getOrPut(a) { HashMap() }
+        m[b] = (m[b] ?: 0) + 1
+        pairsDirty = true
+        if (pairs.size > MAX_PAIRS) {
+            // forget the first words used least
+            pairs.entries.sortedBy { e -> e.value.values.sum() }.take(pairs.size - MAX_PAIRS).forEach { pairs.remove(it.key) }
+        }
+    }
+
+    /** Words the user has typed after [prevKey] at least twice, most often first. */
+    @Synchronized fun nextAfter(prevKey: String): List<String> =
+        pairs[prevKey]?.entries?.filter { it.value >= 2 }?.sortedByDescending { it.value }?.map { it.key } ?: emptyList()
 
     @Synchronized fun knows(key: String): Boolean = added.containsKey(key) || (counts[key] ?: 0) >= 2
 
@@ -217,6 +249,16 @@ class UserWords(private val file: File, private val dictFile: File? = null) {
     }
 
     @Synchronized fun save() {
+        if (pairsDirty) {
+            pairsDirty = false
+            try {
+                pairsFile?.writeText(
+                    pairs.entries.joinToString("") { (a, m) -> m.entries.joinToString("") { "$a\t${it.key}\t${it.value}\n" } },
+                    Charsets.UTF_8,
+                )
+            } catch (_: Exception) {
+            }
+        }
         if (!dirty) return
         dirty = false
         try {
@@ -229,12 +271,19 @@ class UserWords(private val file: File, private val dictFile: File? = null) {
         counts.clear()
         dirty = false
         file.delete()
+        pairs.clear()
+        pairsDirty = false
+        pairsFile?.delete()
     }
 
     companion object {
         const val FILE = "user_words.txt"
         /** The user's own dictionary: one word per line, edited by the keyboard and the app. */
         const val DICT_FILE = "user_dict.txt"
+        /** Word pairs the user types, for next-word suggestions. */
+        const val PAIRS_FILE = "user_pairs.txt"
+        private const val MAX_PAIRS = 2000
+        private val PAIR_WORD = Regex("[\\p{L}]{1,24}(?:'[\\p{L}]+)?")
         private val ANY_WORD = Regex("[\\p{L}]{2,30}(?:'[\\p{L}]+)*")
         private const val MAX = 3000
         private val VALID = Regex("[a-zöğşçñ]{2,24}(?:'[a-zöğşçñ]+)?")
