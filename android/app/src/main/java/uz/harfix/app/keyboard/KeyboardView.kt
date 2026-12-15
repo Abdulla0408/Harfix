@@ -312,6 +312,73 @@ class KeyboardView(context: Context) : View(context) {
         if (strip) invalidate()
     }
 
+    /** The picture shown in the strip's "just copied" chip. */
+    private var chipThumb: android.graphics.Bitmap? = null
+
+    fun setChipThumb(bitmap: android.graphics.Bitmap?) {
+        chipThumb = bitmap
+        if (strip) invalidate()
+    }
+
+    /** The strip offers what was just copied (a single [Suggest.CLIP] entry). */
+    private val chipShown get() = suggestions.size == 1 && suggestions[0].startsWith(Suggest.CLIP)
+
+    /** The chip: a pill on the left of the strip. */
+    private fun chipRect(): RectF {
+        val top = padTop / 2 + 3 * density
+        val bottom = padTop + stripHeight - 5 * density
+        return RectF(padX + 4 * density, top, padX + (width - padX * 2) * 0.72f, bottom)
+    }
+
+    private fun drawChip(c: Canvas) {
+        val t = theme
+        val r = chipRect()
+        val radius = r.height() / 2
+        fill.color = if (stripPointer >= 0) t.keyPressed else t.key
+        c.drawRoundRect(r, radius, radius, fill)
+        val entry = suggestions[0].removePrefix(Suggest.CLIP)
+        var x = r.left + radius * 0.9f
+        val cy = r.centerY()
+        // a small clipboard, as on the toolbar
+        val s = r.height() * 0.22f
+        stroke.color = t.strip
+        stroke.strokeWidth = 1.5f * density
+        c.drawRoundRect(x - s * 0.7f, cy - s * 0.85f, x + s * 0.7f, cy + s * 0.95f, s * 0.2f, s * 0.2f, stroke)
+        c.drawLine(x - s * 0.35f, cy, x + s * 0.35f, cy, stroke)
+        x += s * 1.6f
+        val pic = chipThumb
+        if (entry == Suggest.CLIP_PICTURE) {
+            if (pic != null) {
+                val h = r.height() - 6 * density
+                val w = h * pic.width / pic.height.coerceAtLeast(1)
+                val dst = RectF(x, cy - h / 2, x + minOf(w, h * 1.6f), cy + h / 2)
+                c.save()
+                thumbPath.reset()
+                thumbPath.addRoundRect(dst, 4 * density, 4 * density, Path.Direction.CW)
+                c.clipPath(thumbPath)
+                c.drawBitmap(pic, null, dst, photoPaint)
+                c.restore()
+                x = dst.right + 8 * density
+            }
+            label.textAlign = Paint.Align.LEFT
+            label.typeface = Typeface.DEFAULT
+            label.textSize = 14 * sp
+            label.color = t.strip
+            c.drawText("Rasm", x, cy - (label.descent() + label.ascent()) / 2, label)
+            label.textAlign = Paint.Align.CENTER
+            return
+        }
+        label.textAlign = Paint.Align.LEFT
+        label.typeface = Typeface.DEFAULT
+        label.textSize = 14 * sp
+        label.color = t.strip
+        val room = r.right - radius * 0.6f - x
+        var shown = entry
+        while (shown.length > 1 && label.measureText(shown) > room) shown = shown.dropLast(2) + "…"
+        c.drawText(shown, x, cy - (label.descent() + label.ascent()) / 2, label)
+        label.textAlign = Paint.Align.CENTER
+    }
+
     fun setGlide(on: Boolean) {
         glideOn = on
     }
@@ -320,7 +387,7 @@ class KeyboardView(context: Context) : View(context) {
     private val emojiCell get() = if (emojiArea.isEmpty) 1f else emojiArea.width() / emojiColumns
     private val emojiRowHeight get() = minOf(emojiCell, keyHeight() * 0.85f)
 
-    /** The emoji panel's groups (the first is "recent"); emoji the font cannot draw are left out. */
+    /** The emoji panel's groups (the first is "recent"), already left without emoji the font cannot draw. */
     fun setEmoji(groups: List<List<String>>) {
         val cols = emojiColumns
         val cells = ArrayList<Triple<String, Int, Int>>()
@@ -331,7 +398,6 @@ class KeyboardView(context: Context) : View(context) {
             starts[g] = row
             var col = 0
             for (e in list) {
-                if (!emojiPaint.hasGlyph(e)) continue
                 cells.add(Triple(e, row, col))
                 sizes[g]++
                 if (++col == cols) {
@@ -391,7 +457,8 @@ class KeyboardView(context: Context) : View(context) {
         val last = ((emojiScroll + emojiArea.height()) / h).toInt()
         for ((i, cell) in emojiCells.withIndex()) {
             val (e, row, col) = cell
-            if (row < first || row > last) continue
+            if (row > last) break // cells run row by row
+            if (row < first) continue
             val cx = emojiArea.left + w * (col + 0.5f)
             val cy = emojiArea.top + h * (row + 0.5f) - emojiScroll
             if (i == emojiPressed) {
@@ -873,7 +940,7 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
         if (strip) {
-            if (toolbarShown) drawToolbar(c) else drawStrip(c)
+            if (toolbarShown) drawToolbar(c) else if (chipShown) drawChip(c) else drawStrip(c)
         }
         drawGutter(c)
 
@@ -1278,6 +1345,8 @@ class KeyboardView(context: Context) : View(context) {
                     if (toolbarShown) {
                         val action = toolbarActions()[toolbarCellAt(e.getX(i))]
                         listener?.onAction(action)
+                    } else if (chipShown) {
+                        if (e.getX(i) <= chipRect().right + 12 * density) listener?.onSuggestion(suggestions[0])
                     } else {
                         val word = stripCells().getOrNull(stripCellAt(e.getX(i)))?.first.orEmpty()
                         if (word.isNotEmpty()) listener?.onSuggestion(word)

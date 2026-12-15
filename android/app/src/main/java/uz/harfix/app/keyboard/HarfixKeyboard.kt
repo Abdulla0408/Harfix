@@ -84,6 +84,13 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
     // toolbar and panels
     /** Texts copied while the keyboard runs, newest first; kept in memory only, never saved or sent. */
     private val clips = ArrayList<String>()
+
+    /** Something just copied, offered in the strip until used, typed over or [OFFER_MS] old. */
+    private class Offer(val text: String?, val picture: File?, val at: Long)
+    private var offer: Offer? = null
+    /** The last copied picture offered, so opening the clipboard panel does not offer it again. */
+    private var offeredUri: android.net.Uri? = null
+    private var offerThumb: Bitmap? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { rememberClip() }
     /** Pictures in the clipboard panel (ClipImages), newest first, and their thumbnails by file name. */
     private var images: List<File> = emptyList()
@@ -105,7 +112,7 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
         } catch (_: Exception) {
         }
         watchShots()
-        user = UserWords(File(filesDir, UserWords.FILE), File(filesDir, UserWords.DICT_FILE))
+        user = UserWords(File(filesDir, UserWords.FILE), File(filesDir, UserWords.DICT_FILE), File(filesDir, UserWords.PAIRS_FILE))
         workerHandler.post {
             user.load()
             user.loadDictionary()
@@ -278,6 +285,7 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
         val ic = currentInputConnection ?: return
         val c = text.singleOrNull()
         glided = null
+        offer = null // typing on: the copied thing is no longer offered
         if (c != null && isWordEnd(c) && finishWord(ic, text)) {
             undo.pending = null
             if (shift == Shift.ON) setShift(Shift.OFF)
@@ -426,7 +434,11 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
 
     private fun refreshSuggestions() {
         val v = view ?: return
-        if (!stripOn) return
+        val chip = offerEntry()
+        if (!stripOn) {
+            v.setSuggestions(if (chip != null && current === letters) listOf(chip) else emptyList())
+            return
+        }
         val d = dict
         val ic = currentInputConnection
         if (d == null || ic == null) {
@@ -435,6 +447,18 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
         }
         val (head, tail) = wordAt(ic)
         val word = head + tail
+        if (word.isEmpty()) {
+            requestId++
+            if (chip != null) {
+                v.setSuggestions(listOf(chip))
+                return
+            }
+            // after "assalomu " offer "alaykum": the user's own pairs first, then common ones
+            val prev = NextWords.previousWord(ic.getTextBeforeCursor(64, 0) ?: "")
+            val next = Lexicon.next
+            v.setSuggestions(if (prev != null && next != null) next.predict(prev, if (learn) user else null) else emptyList())
+            return
+        }
         val g = glided
         if (g != null && tail.isEmpty() && word == g.first()) {
             v.setSuggestions(g.take(3))
@@ -480,6 +504,7 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
         val (word, tail) = wordAt(ic)
         if (word.length < 2 || tail.isNotEmpty()) return false // editing inside a word: leave it
         val fix = if (autocorrect) resultFor(d, word).autocorrect else null
+        learnPair(ic, word, fix ?: word)
         if (fix != null && fix != word) {
             ic.beginBatchEdit()
             ic.deleteSurroundingText(word.length, 0)
@@ -490,6 +515,15 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
         }
         if (learn && d.lookup(word) == null) user.learn(word)
         return false
+    }
+
+    /** Remembers that [word] (typed as [typed], just before the cursor) followed the word before it. */
+    private fun learnPair(ic: InputConnection, typed: String, word: String) {
+        if (!learn) return
+        val before = ic.getTextBeforeCursor(64 + typed.length, 0) ?: return
+        if (before.length < typed.length) return
+        val prev = NextWords.previousWord(before.subSequence(0, before.length - typed.length)) ?: return
+        user.learnPair(prev, word)
     }
 
     /** Backspace right after an autocorrection: the typed word comes back and is learned. */
@@ -508,6 +542,10 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
 
     override fun onSuggestion(text: String) {
         val ic = currentInputConnection ?: return
+        if (text.startsWith(Suggest.CLIP)) {
+            useOffer()
+            return
+        }
         if (text.startsWith(Suggest.ADD)) {
             val word = text.removePrefix(Suggest.ADD)
             if (user.add(word)) Toast.makeText(this, "«$word» luğatga qöşildi", Toast.LENGTH_SHORT).show()
@@ -516,6 +554,7 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
             return
         }
         val (head, tail) = wordAt(ic)
+        learnPair(ic, head, text)
         ic.beginBatchEdit()
         if (head.isNotEmpty() || tail.isNotEmpty()) ic.deleteSurroundingText(head.length, tail.length)
         ic.commitText(if (tail.isEmpty()) "$text " else text, 1)
@@ -543,11 +582,66 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
             clip.description?.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true
         ) return
         val item = clip.getItemAt(0) ?: return
-        if (item.uri != null && item.text == null) return // a picture, not text (ours: see ClipImages)
+        val uri = item.uri
+        if (uri != null && item.text == null) {
+            offerPicture(uri, clip.description?.getMimeType(0))
+            return
+        }
         val text = item.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() } ?: return
+        if (clips.firstOrNull() != text.take(2000)) offer = Offer(text, null, SystemClock.uptimeMillis())
         clips.remove(text)
         clips.add(0, text.take(2000))
         while (clips.size > 10) clips.removeAt(clips.size - 1)
+        mainHandler.post { refreshSuggestions() }
+    }
+
+    /**
+     * A picture was copied (or a screenshot put on the clipboard): offer it in the strip. Ours is
+     * already a file; another app's is copied into the keyboard's picture folder first.
+     */
+    private fun offerPicture(uri: android.net.Uri, mime: String?) {
+        if (mime != null && !mime.startsWith("image/")) return
+        if (uri == offeredUri) return
+        offeredUri = uri
+        workerHandler.post {
+            val f = if (uri.authority == ClipImages.authority(this)) {
+                File(ClipImages.dir(this), uri.lastPathSegment ?: return@post).takeIf { it.exists() }
+            } else {
+                ClipImages.save(this, uri, "copy_${System.currentTimeMillis()}.${ClipImages.extension(mime)}")
+            } ?: return@post
+            val thumb = thumbnail(f, (resources.displayMetrics.density * 48).toInt())
+            mainHandler.post {
+                offer = Offer(null, f, SystemClock.uptimeMillis())
+                offerThumb = thumb
+                view?.setChipThumb(thumb)
+                refreshSuggestions()
+            }
+        }
+    }
+
+    /** The strip entry for what was just copied, or null (nothing fresh, or a password field). */
+    private fun offerEntry(): String? {
+        val o = offer ?: return null
+        if (password || SystemClock.uptimeMillis() - o.at > OFFER_MS) {
+            offer = null
+            return null
+        }
+        if (o.picture != null) return if (o.picture.exists()) Suggest.CLIP + Suggest.CLIP_PICTURE else null
+        val oneLine = o.text?.replace('\n', ' ')?.trim() ?: return null
+        return Suggest.CLIP + if (oneLine.length > 40) oneLine.take(39) + "…" else oneLine
+    }
+
+    /** Pastes what the strip offered. */
+    private fun useOffer() {
+        val o = offer ?: return
+        offer = null
+        val pic = o.picture
+        if (pic != null) {
+            if (pic.exists()) insertImage(pic)
+        } else if (o.text != null) {
+            currentInputConnection?.commitText(o.text, 1)
+        }
+        refreshSuggestions()
     }
 
     private fun savePref(key: String, value: Int) = prefs().edit().putInt(key, value).apply()
@@ -829,7 +923,12 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
 
     private fun showEmoji() {
         show(Layouts.emoji())
-        view?.setEmoji(Emoji.groups(recentEmoji()))
+        val recent = recentEmoji()
+        // the full list is read and checked against the font once, on the worker
+        workerHandler.post {
+            val all = Emoji.available(this)
+            mainHandler.post { if (current.name == "emoji") view?.setEmoji(Emoji.groups(recent, all)) }
+        }
     }
 
     override fun onEmoji(text: String) {
@@ -885,6 +984,9 @@ class HarfixKeyboard : InputMethodService(), KeyboardListener {
     }
 
     companion object {
+        /** How long something copied is offered in the strip. */
+        private const val OFFER_MS = 3 * 60_000L
+
         /** Token for the dictionary jobs on the worker thread. */
         private val SUGGEST = Any()
 

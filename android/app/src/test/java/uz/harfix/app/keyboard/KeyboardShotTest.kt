@@ -3,6 +3,7 @@ package uz.harfix.app.keyboard
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -67,8 +68,13 @@ class KeyboardShotTest {
 
     @Test
     fun emojiAndPopups() {
-        shot("18-emoji", Layouts.emoji(), toolbar = true, emoji = Emoji.groups(listOf("😂", "❤️", "👍", "🙏", "😊")))
-        shot("18b-emoji-no-recent", Layouts.emoji(), toolbar = true, theme = 2, emoji = Emoji.groups(emptyList()))
+        val all = File("src/main/assets/emoji.txt").useLines { Emoji.parse(it) }
+        shot("18-emoji", Layouts.emoji(), toolbar = true, emoji = Emoji.groups(listOf("😂", "❤️", "👍", "🙏", "😊"), all))
+        shot("18b-emoji-no-recent", Layouts.emoji(), toolbar = true, theme = 2, emoji = Emoji.groups(emptyList(), all))
+        assertTrue(all.size == 8 && all.sumOf { it.size } > 1500 && all[0][0] == "😀")
+        val latinStrip = Layouts.latin("Рус", true)
+        shot("20-next-words", latinStrip, words = listOf("alaykum", "assalom"))
+        shot("21-copied-text", latinStrip, words = listOf(Suggest.CLIP + "Ertaga soat 10 da Amir Temur xiyobonida uçraşamiz"))
         // long press on the full stop: ? opens over the key, the rest run to the left
         val latin = Layouts.latin("Рус", true)
         shot("19-full-stop-popup", latin, toolbar = true, press = { v ->
